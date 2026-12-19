@@ -51,6 +51,13 @@ def load(asof, n_days):
             parts.append(ch)
     df = pd.concat(parts)
     dates = sorted(df['date'].unique())[-n_days:]
+    # 이 파일은 2020-01~2026-08-17 이 비어 있다. 구멍을 넘으면 몇 년치가 "하루 등락"이 된다.
+    gaps = pd.Series(pd.to_datetime(dates)).diff().dt.days
+    if (gaps > 7).any():
+        cut = int(gaps[gaps > 7].index[-1])
+        print('주의: %s 와 %s 사이에 데이터 구멍 — 그 뒤 %d거래일만 쓴다(신규진입·5일 상위가 덜 정확함)\n'
+              % (dates[cut - 1], dates[cut], len(dates) - cut))
+        dates = dates[cut:]
     return df[df['date'].isin(dates)].copy(), dates
 
 
