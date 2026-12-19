@@ -12,7 +12,8 @@
 #   업종·테마 묶기(공통점 찾기)는 영상에서도 사람이 눈으로 한다. 이 데이터엔 업종이 없어
 #   하지 않는다. 이 스크리너는 **매수 신호가 아니라 관찰 목록**이며 검정되지 않았다.
 #
-# 데이터 — data/krx_openapi_marketdata.csv (KRX Open API 무수정 원자료, ETF 없음).
+# 데이터 — data/krx_openapi_marketdata.csv (KRX Open API 무수정 원자료, ETF 없음, 2010~2019·2026-08-18~)
+#   + data/krx_daily_2020_2026.csv (같은 출처, 2020-01~2026-08-17 일별 — 위 파일의 구멍을 메운다).
 #   최신화: PYTHONIOENCODING=utf-8 python scripts/krx_backfill.py --from <다음날> --to <기준일>
 #
 # 근사 세 가지 (정확한 지수 편입 명단·지수값이 없어서다)
@@ -31,6 +32,7 @@ import pandas as pd
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 SRC = os.path.join(ROOT, 'data', 'krx_openapi_marketdata.csv')
+EXTRA = os.path.join(ROOT, 'data', 'krx_daily_2020_2026.csv')
 
 K200, KQ_TOP = 200, 150      # 시총상위 근사 범위
 TOP_GAIN = 20                # "상승률 상위"로 치는 순위 (시총상위 목록 안)
@@ -45,16 +47,19 @@ def load(asof, n_days):
     """기준일까지 마지막 n_days 거래일만 읽는다(파일이 420MB라 청크로 거른다)."""
     cols = ['date', 'code', 'name', 'mkt', 'close', 'value', 'shares', 'mktcap']
     parts = []
-    for ch in pd.read_csv(SRC, usecols=cols, dtype={'code': str}, chunksize=500_000):
-        ch = ch[ch['date'] >= '2026-01-01'] if asof is None else ch[ch['date'] <= asof]
-        if len(ch):
-            parts.append(ch)
-    df = pd.concat(parts)
+    for src in (SRC, EXTRA):
+        if not os.path.exists(src):
+            continue
+        for ch in pd.read_csv(src, usecols=cols, dtype={'code': str}, chunksize=500_000):
+            ch = ch[ch['date'] >= '2026-01-01'] if asof is None else ch[ch['date'] <= asof]
+            if len(ch):
+                parts.append(ch)
+    df = pd.concat(parts).drop_duplicates(['date', 'code'])
     dates = sorted(df['date'].unique())[-n_days:]
-    # 이 파일은 2020-01~2026-08-17 이 비어 있다. 구멍을 넘으면 몇 년치가 "하루 등락"이 된다.
+    # 보조 파일이 없으면 2020-01~2026-08-17 이 빈다. 구멍을 넘으면 몇 년치가 "하루 등락"이 된다.
     gaps = pd.Series(pd.to_datetime(dates)).diff().dt.days
-    if (gaps > 7).any():
-        cut = int(gaps[gaps > 7].index[-1])
+    if (gaps > 12).any():               # 2017 추석 연휴 11일보다 길면 구멍
+        cut = int(gaps[gaps > 12].index[-1])
         print('주의: %s 와 %s 사이에 데이터 구멍 — 그 뒤 %d거래일만 쓴다(신규진입·5일 상위가 덜 정확함)\n'
               % (dates[cut - 1], dates[cut], len(dates) - cut))
         dates = dates[cut:]
